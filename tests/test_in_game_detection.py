@@ -1,0 +1,134 @@
+"""In-game GAME! outline + stock-take gates. Stubs Paddle so import stays offline."""
+from __future__ import annotations
+
+import importlib
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from PIL import Image
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+GAME_END = FIXTURES / "game_end_game.jpg"
+STOCK_TAKE = FIXTURES / "stock_take_2_1.jpg"
+
+
+def _stub_paddle_modules():
+    """Install cheap stand-ins before core constructs a real PaddleOCR."""
+    stubs = {
+        "paddleocr": MagicMock(),
+        "paddle": MagicMock(),
+        "paddlex": MagicMock(),
+    }
+    saved = {name: sys.modules.get(name) for name in stubs}
+    sys.modules.update(stubs)
+    return saved
+
+
+def _restore_modules(saved):
+    for name, mod in saved.items():
+        if mod is None:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = mod
+
+
+class InGameDetectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._saved = _stub_paddle_modules()
+        # Drop cached core/routines so stubs apply to a fresh import.
+        for name in list(sys.modules):
+            if name == "routines" or name == "core" or name.startswith("core."):
+                del sys.modules[name]
+        with patch("core.paddle_bootstrap.ensure_paddle", lambda: None):
+            # ensure_paddle is called inside core before we can patch the
+            # attribute on an already-loading module; patch via stubbed import.
+            pass
+        # Pre-insert a fake paddle_bootstrap that no-ops ensure_paddle.
+        fake_pb = MagicMock()
+        fake_pb.ensure_paddle = lambda: None
+        sys.modules["core.paddle_bootstrap"] = fake_pb
+        sys.modules["paddle_bootstrap"] = fake_pb
+        import routines as routines_mod  # noqa: WPS433
+        cls.routines = routines_mod
+        import core.core as core_mod  # noqa: WPS433
+        cls.core = core_mod
+
+    @classmethod
+    def tearDownClass(cls):
+        for name in list(sys.modules):
+            if name == "routines" or name == "core" or name.startswith("core."):
+                del sys.modules[name]
+        _restore_modules(cls._saved)
+        # Reload paddle_bootstrap / ocr_parse for sibling tests if needed.
+        importlib.invalidate_caches()
+
+    def setUp(self):
+        self.routines._reset_in_game_detection_state()
+        self.routines.payload["state"] = "in_game"
+        for player in self.routines.payload["players"]:
+            player["stocks"] = 3
+            player["damage"] = None
+
+    def _scales(self, img: Image.Image):
+        w, h = img.size
+        return w / self.routines.base_width, h / self.routines.base_height
+
+    def test_game_end_outline_hits_capture_fixture(self):
+        img = Image.open(GAME_END).convert("RGB")
+        sx, sy = self._scales(img)
+        stats = self.routines.end_outline_scan(img, sx, sy)
+        self.assertTrue(stats["hit"], msg=stats)
+
+    def test_game_end_outline_survives_darker_whites(self):
+        """Regression: outline whites near ~229 fail at the old 220 floor."""
+        import numpy as np
+
+        img = Image.open(GAME_END).convert("RGB").resize((1920, 1080))
+        arr = np.clip(np.array(img).astype(np.int16) - 20, 0, 255).astype(np.uint8)
+        dimmed = Image.fromarray(arr)
+        stats = self.routines.end_outline_scan(dimmed, 1.0, 1.0)
+        self.assertTrue(stats["hit"], msg=stats)
+
+    def test_stock_dash_region_matches_capture_fixture(self):
+        img = Image.open(STOCK_TAKE).convert("RGB")
+        sx, sy = self._scales(img)
+        region = (
+            int(910 * sx),
+            int(450 * sy),
+            int(100 * sx),
+            int(35 * sy),
+        )
+        conf = self.core.get_color_match_in_region(img, region, (255, 255, 255), 0.15)
+        self.assertGreaterEqual(conf, 0.9)
+
+    def test_failed_stock_ocr_rearms_while_dash_stays(self):
+        img = Image.open(STOCK_TAKE).convert("RGB")
+        sx, sy = self._scales(img)
+        payload = self.routines.payload
+
+        with patch.object(self.routines, "_apply_stock_ocr", return_value=None) as apply_ocr:
+            # Poll 1: dash queues OCR
+            self.routines.detect_taken_stock(payload, img, sx, sy)
+            self.assertIsNotNone(self.routines.pending_stock_ocr)
+            self.assertFalse(self.routines.stock_event_armed)
+
+            # Poll 2: OCR fails → must re-arm and queue again on same dash
+            self.routines.detect_taken_stock(payload, img, sx, sy)
+            apply_ocr.assert_called()
+            self.assertIsNotNone(
+                self.routines.pending_stock_ocr,
+                "failed OCR should re-queue while dash is still visible",
+            )
+
+        # Successful OCR should leave the event disarmed until dash leaves
+        with patch.object(self.routines, "_apply_stock_ocr", return_value=[2, 1]):
+            self.routines.detect_taken_stock(payload, img, sx, sy)
+            self.assertIsNone(self.routines.pending_stock_ocr)
+            self.assertFalse(self.routines.stock_event_armed)
+
+
+if __name__ == "__main__":
+    unittest.main()

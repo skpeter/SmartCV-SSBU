@@ -24,8 +24,8 @@ GAME_END_MUTE_S = 10.0  # skip GAME!/TIME! outline; covers GO! after versus
 # GAME!/TIME! share a thick white bottom outline with a black band above it.
 _END_OUTLINE_X = (360, 1560)
 _END_OUTLINE_Y = (510, 590)
-_END_WHITE_MIN = 220  # OBS webp/scale often lands 220-235, not 255
-_END_BLACK_MAX = 60   # compressed black often 45-70, not 0
+_END_WHITE_MIN = 200  # capture/OBS often lands ~200-235, not 255
+_END_BLACK_MAX = 80   # compressed black often 45-80, not 0
 _END_MIN_RUN = 400
 _END_BLACK_ABOVE = (15, 25)
 
@@ -366,8 +366,12 @@ def detect_taken_stock(payload: dict, img, scale_x: float, scale_y: float):
         return
 
     if pending_stock_ocr is not None:
-        _apply_stock_ocr(payload, *pending_stock_ocr)
+        applied = _apply_stock_ocr(payload, *pending_stock_ocr)
         pending_stock_ocr = None
+        # Failed OCR must re-arm while the dash may still be up; otherwise one
+        # bad read consumes the event until the overlay disappears.
+        if applied is None:
+            stock_event_armed = True
 
     region = (
         int(910 * scale_x),
