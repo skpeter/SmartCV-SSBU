@@ -1,6 +1,7 @@
 """In-game GAME! outline + stock-take gates. Stubs Paddle so import stays offline."""
 from __future__ import annotations
 
+import configparser
 import importlib
 import sys
 import unittest
@@ -51,9 +52,19 @@ class InGameDetectionTests(unittest.TestCase):
         fake_pb.ensure_paddle = lambda: None
         sys.modules["core.paddle_bootstrap"] = fake_pb
         sys.modules["paddle_bootstrap"] = fake_pb
-        import routines as routines_mod  # noqa: WPS433
+        # config.ini is gitignored, so CI has none: read the shipped example
+        # first and let a local config.ini (if any) override it.
+        example_cfg = Path(__file__).resolve().parent.parent / "core" / "config.ini.example"
+        real_read = configparser.ConfigParser.read
+
+        def read_with_example(self, filenames, encoding=None):
+            real_read(self, example_cfg, encoding="utf-8")
+            return real_read(self, filenames, encoding=encoding)
+
+        with patch.object(configparser.ConfigParser, "read", read_with_example):
+            import routines as routines_mod  # noqa: WPS433
+            import core.core as core_mod  # noqa: WPS433
         cls.routines = routines_mod
-        import core.core as core_mod  # noqa: WPS433
         cls.core = core_mod
 
     @classmethod
