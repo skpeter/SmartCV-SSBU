@@ -68,8 +68,9 @@ def detect_costume(img, player_index: int, character: str, scale_x: float, scale
     cap = meta["cap"]
     grid = _panel_grid(img, player_index, scale_x, scale_y, meta)
     gh, gw = grid.shape[:2]
-    sx = meta["search"][0] // meta["cell"]
-    sy = meta["search"][1] // meta["cell"]
+    search = entry.get("search", meta["search"])   # tighter for fighters with a measured position
+    sx = search[0] // meta["cell"]
+    sy = search[1] // meta["cell"]
 
     probes = np.array(entry["probes"])                     # (P, 2) as x, y
     colors = np.array(entry["colors"], dtype=np.float32)   # (8, P, 3)
@@ -84,4 +85,9 @@ def detect_costume(img, player_index: int, character: str, scale_x: float, scale
             best = np.minimum(best, dist)
 
     order = np.argsort(best)
-    return int(order[0]), float(best[order[1]] - best[order[0]])
+    index, margin = int(order[0]), float(best[order[1]] - best[order[0]])
+    # The builder lists costume pairs its probes can't reliably tell apart for
+    # this fighter; never report a confident read for a costume in one of them.
+    if any(index in pair for pair in entry["weak_pairs"]):
+        margin = min(margin, MIN_MARGIN - 1)
+    return index, margin

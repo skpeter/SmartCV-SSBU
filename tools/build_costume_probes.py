@@ -23,14 +23,24 @@ from scipy.ndimage import maximum_filter, minimum_filter
 
 # --- Placement model (1080p, coordinates local to one player's 960px panel) ---
 # Renders are drawn at native size * rescaling_factor, with their eyesight point
-# near EYE_ANCHOR. Calibrated on 3 VS screens: the eye landed between
-# x=426..487 and y=413..425. The runtime searches offsets of +/- SEARCH_X/Y.
+# near EYE_ANCHOR plus a fixed per-fighter offset. VS_OFFSETS holds the offsets
+# measured on real VS screens (same in every frame of a fighter); those fighters
+# get a tight search. Unmeasured fighters use the wide search instead.
 EYE_ANCHOR = (457, 419)
-SEARCH_X, SEARCH_Y = 40, 16
+SEARCH_X, SEARCH_Y = 40, 16           # unmeasured fighters
+TIGHT_SEARCH = 16                     # measured fighters, both axes
+VS_OFFSETS = {
+    'captain': (8, -4), 'dolly': (2, 38), 'donkey': (62, -16), 'edge': (-82, 1),
+    'falco': (40, 40), 'gaogaen': (17, 1), 'gekkouga': (-22, 36), 'ike': (38, 11),
+    'jack': (10, 41), 'kamui': (-2, -7), 'kirby': (108, 16), 'koopa': (64, -8),
+    'link': (-1, -12), 'lucina': (30, -7), 'luigi': (100, -12), 'mewtwo': (9, 1),
+    'ness': (37, 27), 'pickel': (75, -23), 'reflet': (-30, 12), 'richter': (-5, -21),
+    'robot': (86, -27), 'roy': (-43, 4), 'samus': (-15, -1), 'snake': (136, 5),
+    'toonlink': (-51, 55), 'zelda': (-31, 6),
+}
 CELL = 8                      # grid cell size in 1080p px (runtime uses the same)
 PANEL_W, PANEL_H = 960, 1080
 GW, GH = PANEL_W // CELL, PANEL_H // CELL
-SX, SY = SEARCH_X // CELL, SEARCH_Y // CELL
 
 # --- Selection settings ---
 CAP = 60                      # per-probe colour distance is capped (robust to embers/compression)
@@ -48,12 +58,12 @@ def allowed_cells():
     return m.reshape(GH, CELL, GW, CELL).all(axis=(1, 3))
 
 
-def project(rgba, eye, rf):
+def project(rgba, eye, rf, offset=(0, 0)):
     """Render -> panel grid. Returns rgb (GH,GW,3) float32 and alpha (GH,GW)."""
     s = rf / CELL
     small = cv2.resize(rgba, None, fx=s, fy=s, interpolation=cv2.INTER_AREA).astype(np.float32)
-    ox = int(round(EYE_ANCHOR[0] / CELL - eye[0] * s))
-    oy = int(round(EYE_ANCHOR[1] / CELL - eye[1] * s))
+    ox = int(round((EYE_ANCHOR[0] + offset[0]) / CELL - eye[0] * s))
+    oy = int(round((EYE_ANCHOR[1] + offset[1]) / CELL - eye[1] * s))
     out = np.zeros((GH, GW, 4), np.float32)
     y0, x0 = max(0, oy), max(0, ox)
     y1, x1 = min(GH, oy + small.shape[0]), min(GW, ox + small.shape[1])
@@ -72,11 +82,12 @@ def shifted(arr, dx, dy, fill):
     return out
 
 
-def build_character(files, eyes, rfs, allowed):
+def build_character(files, eyes, rfs, allowed, offset, search):
+    sx, sy = search[0] // CELL, search[1] // CELL
     rgb, alpha = [], []
     for k, f in enumerate(files):
         eye = eyes.get(str(k), eyes['0'])
-        c, a = project(cv2.imread(f, cv2.IMREAD_UNCHANGED), (eye['x'], eye['y']), rfs.get(str(k), rfs['0']))
+        c, a = project(cv2.imread(f, cv2.IMREAD_UNCHANGED), (eye['x'], eye['y']), rfs.get(str(k), rfs['0']), offset)
         rgb.append(c)
         alpha.append(a)
     rgb, alpha = np.stack(rgb), np.stack(alpha)            # (8,GH,GW,3), (8,GH,GW)
@@ -98,7 +109,7 @@ def build_character(files, eyes, rfs, allowed):
 
     # Every (true costume k, render offset u) observation vs every hypothesis j at
     # offset 0 relative to u. Equivalent to the runtime's joint offset search.
-    shifts = [(dx, dy) for dy in range(-2 * SY, 2 * SY + 1) for dx in range(-2 * SX, 2 * SX + 1)]
+    shifts = [(dx, dy) for dy in range(-2 * sy, 2 * sy + 1) for dx in range(-2 * sx, 2 * sx + 1)]
     # obs[k, s, n] = colour costume k shows at probe n if the render is off by shift s
     # (NaN where the render is transparent -> background, unknown, treated as a free match).
     obs = np.empty((8, len(shifts), len(cand), 3), np.float32)
@@ -153,12 +164,17 @@ def main(asset_dir, out_path='costume_probes.py'):
         if not all(os.path.exists(f) for f in files):
             print(f'{code:14s} skipped (fewer than 8 renders)')
             continue
+        if code in VS_OFFSETS:
+            offset, search = VS_OFFSETS[code], (TIGHT_SEARCH, TIGHT_SEARCH)
+        else:
+            offset, search = (0, 0), (SEARCH_X, SEARCH_Y)
         res = build_character(files, cfg['eyesights'][code],
-                              cfg['rescaling_factor'].get(code, {'0': 1.0}), allowed)
+                              cfg['rescaling_factor'].get(code, {'0': 1.0}), allowed, offset, search)
         if res is None:
             print(f'{code:14s} no usable probe area')
             continue
         res['names'] = code_to_names.get(code, [code])
+        res['search'] = list(search)
         chars[code] = res
         print(f"{code:14s} probes={len(res['probes'])} margin={res['margin']:3d} weak={res['weak_pairs']}")
 
