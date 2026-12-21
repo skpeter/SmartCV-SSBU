@@ -1,4 +1,3 @@
-"""VS screen costume detection (costume.py) on real 720p VS screens."""
 from __future__ import annotations
 
 import time
@@ -28,8 +27,6 @@ class CostumeDetectionTest(unittest.TestCase):
         self.assertGreaterEqual(margin, costume.MIN_MARGIN)
 
     def test_mewtwo_wrong_guess_is_low_confidence(self):
-        # Mewtwo's costumes differ mostly in the tail/belly, which sit in the
-        # bottom fog; the detector must not be confident about a wrong answer.
         index, margin = _detect("vs_lucina_mewtwo.webp", 1, "Mewtwo")
         if index != 2:
             self.assertLess(margin, costume.MIN_MARGIN)
