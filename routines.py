@@ -20,6 +20,8 @@ stock_event_armed = True
 versus_ocr_attempts = 0
 VERSUS_OCR_MAX_TRIES = 5
 in_game_since = None
+stage_select_streak = 0
+STAGE_SELECT_LEAVE_MATCH_POLLS = 2
 GAME_END_MUTE_S = 10.0  # skip GAME!/TIME! outline; covers GO! after versus
 # GAME!/TIME! share a thick white bottom outline with a black band above it.
 _END_OUTLINE_X = (360, 1560)
@@ -50,6 +52,7 @@ payload = {
 
 
 def detect_stage_select_screen(payload: dict, img, scale_x: float, scale_y: float):
+    global stage_select_streak
     pixel1 = img.getpixel((int(596 * scale_x), int(698 * scale_y)))
     pixel2 = img.getpixel((int(1842 * scale_x), int(54 * scale_y)))
 
@@ -62,6 +65,10 @@ def detect_stage_select_screen(payload: dict, img, scale_x: float, scale_y: floa
     core.print_with_time("Got 2nd color code ", pixel2,
                          " at function detect_stage_select_screen -", end=' ', debug_only=True)
     if core.is_within_deviation(pixel1, target_color1, deviation) and core.is_within_deviation(pixel2, target_color2, deviation):
+        stage_select_streak += 1
+        if payload['state'] == "in_game" and stage_select_streak < STAGE_SELECT_LEAVE_MATCH_POLLS:
+            core.print_with_time("Possible stage select, checking next poll", with_time=False, debug_only=True)
+            return
         core.print_with_time("Stage select screen detected")
         payload['state'] = "stage_select"
         payload['stage'] = None
@@ -69,6 +76,7 @@ def detect_stage_select_screen(payload: dict, img, scale_x: float, scale_y: floa
         if payload['state'] != previous_states[-1]:
             previous_states.append(payload['state'])
     else:
+        stage_select_streak = 0
         if config.getboolean('settings', 'debug_mode', fallback=False):
             core.print_with_time("No match", with_time=False)
 
@@ -260,6 +268,8 @@ def do_mii_recognition(img, player: int, scale_x, scale_y):
 
 def _reset_in_game_detection_state():
     global resultDetectRetries, game_end_latched, pending_stock_ocr, stock_event_armed
+    global stage_select_streak
+    stage_select_streak = 0
     resultDetectRetries = 0
     game_end_latched = False
     pending_stock_ocr = None
