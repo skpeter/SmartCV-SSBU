@@ -1,0 +1,163 @@
+import json
+import os
+import sys
+
+import cv2
+import numpy as np
+from scipy.ndimage import maximum_filter, minimum_filter
+
+EYE_ANCHOR = (457, 419)
+SEARCH_X, SEARCH_Y = 40, 16
+VS_OFFSETS = {
+    'captain': (8, -4), 'dolly': (2, 38), 'donkey': (62, -16), 'edge': (-82, 1),
+    'falco': (40, 40), 'gaogaen': (17, 1), 'gekkouga': (-22, 36), 'ike': (38, 11),
+    'jack': (10, 41), 'kamui': (-2, -7), 'kirby': (108, 16), 'koopa': (64, -8),
+    'link': (-1, -12), 'lucina': (30, -7), 'luigi': (100, -12), 'mewtwo': (9, 1),
+    'ness': (37, 27), 'pickel': (75, -23), 'reflet': (-30, 12), 'richter': (-5, -21),
+    'robot': (86, -27), 'roy': (-43, 4), 'samus': (-15, -1), 'snake': (136, 5),
+    'toonlink': (-51, 55), 'zelda': (-31, 6),
+}
+CELL = 8
+PANEL_W, PANEL_H = 960, 1080
+GW, GH = PANEL_W // CELL, PANEL_H // CELL
+
+CAP = 60
+TARGET = 150
+MAX_PROBES = 8
+FLAT_RANGE = 48
+
+
+def allowed_cells():
+    m = np.zeros((PANEL_H, PANEL_W), bool)
+    m[230:840, 24:936] = True
+    m[470:690, :180] = False
+    m[470:690, 780:] = False
+    return m.reshape(GH, CELL, GW, CELL).all(axis=(1, 3))
+
+
+def project(rgba, eye, rf, offset=(0, 0)):
+    s = rf / CELL
+    small = cv2.resize(rgba, None, fx=s, fy=s, interpolation=cv2.INTER_AREA).astype(np.float32)
+    ox = int(round((EYE_ANCHOR[0] + offset[0]) / CELL - eye[0] * s))
+    oy = int(round((EYE_ANCHOR[1] + offset[1]) / CELL - eye[1] * s))
+    out = np.zeros((GH, GW, 4), np.float32)
+    y0, x0 = max(0, oy), max(0, ox)
+    y1, x1 = min(GH, oy + small.shape[0]), min(GW, ox + small.shape[1])
+    if y1 > y0 and x1 > x0:
+        out[y0:y1, x0:x1] = small[y0 - oy:y1 - oy, x0 - ox:x1 - ox]
+    return out[:, :, 2::-1].copy(), out[:, :, 3] / 255.0
+
+
+def shifted(arr, dx, dy, fill):
+    out = np.full_like(arr, fill)
+    h, w = arr.shape[:2]
+    ys, yd = (slice(dy, h), slice(0, h - dy)) if dy >= 0 else (slice(0, h + dy), slice(-dy, h))
+    xs, xd = (slice(dx, w), slice(0, w - dx)) if dx >= 0 else (slice(0, w + dx), slice(-dx, w))
+    out[yd, xd] = arr[ys, xs]
+    return out
+
+
+def build_character(files, eyes, rfs, allowed, offset, search):
+    sx, sy = search[0] // CELL, search[1] // CELL
+    rgb, alpha = [], []
+    for k, f in enumerate(files):
+        eye = eyes.get(str(k), eyes['0'])
+        c, a = project(cv2.imread(f, cv2.IMREAD_UNCHANGED), (eye['x'], eye['y']), rfs.get(str(k), rfs['0']), offset)
+        rgb.append(c)
+        alpha.append(a)
+    rgb, alpha = np.stack(rgb), np.stack(alpha)
+
+    solid = (alpha > 0.99).all(0)
+    spread = np.zeros(solid.shape, np.float32)
+    for k in range(8):
+        for c in range(3):
+            ch = rgb[k, :, :, c]
+            spread = np.maximum(spread, maximum_filter(ch, size=3) - minimum_filter(ch, size=3))
+    cand = np.argwhere(solid & allowed & (spread <= FLAT_RANGE))
+    if len(cand) == 0:
+        return None
+    cy, cx = cand[:, 0], cand[:, 1]
+    expected = rgb[:, cy, cx]
+
+    shifts = [(dx, dy) for dy in range(-2 * sy, 2 * sy + 1) for dx in range(-2 * sx, 2 * sx + 1)]
+    obs = np.empty((8, len(shifts), len(cand), 3), np.float32)
+    for si, (dx, dy) in enumerate(shifts):
+        for k in range(8):
+            c = shifted(rgb[k], dx, dy, np.nan)
+            a = shifted(alpha[k], dx, dy, 0.0)
+            v = c[cy, cx]
+            v[a[cy, cx] < 0.99] = np.nan
+            obs[k, si] = v
+
+    pairs = [(k, j) for k in range(8) for j in range(8) if k != j]
+    dist = np.empty((len(pairs), len(shifts), len(cand)), np.float32)
+    for pi, (k, j) in enumerate(pairs):
+        d = np.abs(obs[k] - expected[j][None]).max(-1)
+        dist[pi] = np.nan_to_num(np.minimum(d, CAP), nan=0.0)
+
+    acc = np.zeros((len(pairs), len(shifts)), np.float32)
+    chosen = []
+    for _ in range(MAX_PROBES):
+        if acc.min() >= TARGET:
+            break
+        gain = np.minimum(acc[:, :, None] + dist, TARGET).sum((0, 1))
+        gain[chosen] = -1
+        n = int(np.argmax(gain))
+        chosen.append(n)
+        acc += dist[:, :, n]
+
+    worst = acc.min(1)
+    weak = sorted({tuple(sorted(pairs[p])) for p in np.where(worst < TARGET)[0]})
+    return {
+        'probes': [[int(cx[n]), int(cy[n])] for n in chosen],
+        'colors': [[[int(round(v)) for v in expected[k, n]] for n in chosen] for k in range(8)],
+        'margin': int(worst.min()),
+        'weak_pairs': weak,
+    }
+
+
+def main(asset_dir, out_path='costume_probes.py'):
+    vs = os.path.join(asset_dir, 'vs_renders')
+    cfg = json.load(open(os.path.join(vs, 'config.json')))
+    base = json.load(open(os.path.join(asset_dir, 'base_files', 'config.json')))
+    code_to_names = {}
+    for name, info in base['character_to_codename'].items():
+        code_to_names.setdefault(info['codename'], []).append(name)
+
+    allowed = allowed_cells()
+    chars = {}
+    for code in sorted(cfg['image_sizes']):
+        files = [os.path.join(vs, f'chara_3_{code}_{k:02d}.png') for k in range(8)]
+        if not all(os.path.exists(f) for f in files):
+            print(f'{code:14s} skipped (fewer than 8 renders)')
+            continue
+        res = build_character(files, cfg['eyesights'][code],
+                              cfg['rescaling_factor'].get(code, {'0': 1.0}), allowed,
+                              VS_OFFSETS.get(code, (0, 0)), (SEARCH_X, SEARCH_Y))
+        if res is None:
+            print(f'{code:14s} no usable probe area')
+            continue
+        res['names'] = code_to_names.get(code, [code])
+        chars[code] = res
+        print(f"{code:14s} probes={len(res['probes'])} margin={res['margin']:3d} weak={res['weak_pairs']}")
+
+    data = {
+        'meta': {
+            'reference_resolution': [1920, 1080],
+            'panel_x': [0, 960],
+            'cell': CELL,
+            'search': [SEARCH_X, SEARCH_Y],
+            'cap': CAP,
+            'eye_anchor': list(EYE_ANCHOR),
+            'target_margin': TARGET,
+            'assets_version': cfg.get('version'),
+        },
+        'characters': chars,
+    }
+    with open(out_path, 'w', encoding='utf-8') as fh:
+        fh.write('# fmt: off\n')
+        fh.write('PROBES = ' + json.dumps(data, separators=(',', ':')) + '\n')
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:])

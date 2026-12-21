@@ -6,12 +6,14 @@
         {
             "name": "Player 1",
             "character": "LUCARIO",
+            "costume": 0,
             "stocks": 3,
             "damage": 43
         },
         {
             "name": "Player 2",
             "character": "PIT",
+            "costume": 0,
             "stocks": 0,
             "damage": ""
         }

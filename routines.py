@@ -3,6 +3,7 @@ import time
 import numpy as np
 from PIL import Image
 import ssbu
+import costume
 import core.core as core
 from core.matching import findBestMatch
 from core.ocr_parse import apply_stock_pair, parse_stock_ocr_result
@@ -19,6 +20,9 @@ pending_stock_ocr = None
 stock_event_armed = True
 versus_ocr_attempts = 0
 VERSUS_OCR_MAX_TRIES = 5
+costume_attempts = 0
+COSTUME_MAX_TRIES = 10
+costume_pending = set()
 in_game_since = None
 stage_select_streak = 0
 STAGE_SELECT_LEAVE_MATCH_POLLS = 2
@@ -38,12 +42,14 @@ payload = {
         {
             "name": None,
             "character": None,
+            "costume": None,
             "stocks": None,
             "damage": None
         },
         {
             "name": None,
             "character": None,
+            "costume": None,
             "stocks": None,
             "damage": None
         }
@@ -124,8 +130,10 @@ def detect_character_select_screen(payload: dict, img, scale_x: float, scale_y: 
                 player['stocks'] = None
                 player['damage'] = None
                 player['character'] = None
+                player['costume'] = None
                 player['name'] = None
             versus_ocr_attempts = 0
+            costume_pending.clear()
     else:
         if config.getboolean('settings', 'debug_mode', fallback=False):
             core.print_with_time("No match", with_time=False)
@@ -176,14 +184,36 @@ def read_characters_and_names(payload: dict, img, scale_x: float, scale_y: float
     core.print_with_time("Player 2 tag:", t2)
     payload['players'][0]['character'], payload['players'][1]['character'], payload[
         'players'][0]['name'], payload['players'][1]['name'] = c1, c2, t1, t2
+    global costume_attempts
+    costume_attempts = 0
+    costume_pending.clear()
+    costume_pending.update(range(len(payload['players'])))
+    read_costumes(payload, img, scale_x, scale_y)
     return True
 
 
-def detect_versus_screen(payload: dict, img, scale_x: float, scale_y: float):
-    global versus_ocr_attempts
-    if payload['players'][0]['character'] and payload['players'][1]['character']:
-        return
+def read_costumes(payload: dict, img, scale_x: float, scale_y: float):
+    global costume_attempts
+    costume_attempts += 1
+    for i in sorted(costume_pending):
+        player = payload['players'][i]
+        if not costume.is_supported(player['character']):
+            player['costume'] = 0
+            costume_pending.discard(i)
+            continue
+        index, margin = costume.detect_costume(
+            img, i, player['character'], scale_x, scale_y)
+        if index is not None and margin >= costume.MIN_MARGIN:
+            player['costume'] = index
+            costume_pending.discard(i)
+            core.print_with_time(f"Player {i + 1} costume: {index + 1}")
+        else:
+            player['costume'] = 0
+            core.print_with_time(
+                f"Player {i + 1} costume unsure (best {index}, margin {margin:.0f})", debug_only=True)
 
+
+def versus_screen_visible(img, scale_x: float, scale_y: float):
     pixel = img.getpixel((int(30 * scale_x), int(69 * scale_y)))
     pixel2 = img.getpixel((int(1040 * scale_x), int(55 * scale_y)))
 
@@ -196,7 +226,7 @@ def detect_versus_screen(payload: dict, img, scale_x: float, scale_y: float):
 
     core.print_with_time("Got color code ", pixel,
                          " at function detect_versus_screen -", end=' ', debug_only=True)
-    versus_visible = (
+    return (
         core.is_within_deviation(pixel, target_color, deviation)
         or core.is_within_deviation(pixel, target_color2, deviation)
         or core.is_within_deviation(pixel, target_color3, deviation)
@@ -205,6 +235,18 @@ def detect_versus_screen(payload: dict, img, scale_x: float, scale_y: float):
         or core.is_within_deviation(pixel2, target_color3, deviation)
         or core.is_within_deviation(pixel2, target_color4, deviation)
     )
+
+
+def detect_versus_screen(payload: dict, img, scale_x: float, scale_y: float):
+    global versus_ocr_attempts
+    if payload['players'][0]['character'] and payload['players'][1]['character']:
+        if (costume_attempts < COSTUME_MAX_TRIES
+                and costume_pending
+                and versus_screen_visible(img, scale_x, scale_y)):
+            read_costumes(payload, img, scale_x, scale_y)
+        return
+
+    versus_visible = versus_screen_visible(img, scale_x, scale_y)
 
     if versus_ocr_attempts >= VERSUS_OCR_MAX_TRIES:
         if not versus_visible:

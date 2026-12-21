@@ -52,8 +52,6 @@ class InGameDetectionTests(unittest.TestCase):
         fake_pb.ensure_paddle = lambda: None
         sys.modules["core.paddle_bootstrap"] = fake_pb
         sys.modules["paddle_bootstrap"] = fake_pb
-        # config.ini is gitignored, so CI has none: read the shipped example
-        # first and let a local config.ini (if any) override it.
         example_cfg = Path(__file__).resolve().parent.parent / "core" / "config.ini.example"
         real_read = configparser.ConfigParser.read
 
