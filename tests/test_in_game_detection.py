@@ -138,6 +138,37 @@ class InGameDetectionTests(unittest.TestCase):
             self.assertIsNone(self.routines.pending_stock_ocr)
             self.assertFalse(self.routines.stock_event_armed)
 
+    def _stage_select_frame(self):
+        img = Image.new("RGB", (1920, 1080))
+        img.paste((85, 98, 107), (590, 692, 602, 704))
+        img.paste((180, 5, 5), (1836, 48, 1848, 60))
+        return img
+
+    def test_one_stage_select_frame_does_not_end_the_match(self):
+        payload = self.routines.payload
+        payload["stage"] = "Smashville"
+        blank = Image.new("RGB", (1920, 1080))
+        for img in (self._stage_select_frame(), blank, self._stage_select_frame(), blank):
+            self.routines.detect_stage_select_screen(payload, img, 1.0, 1.0)
+            self.assertEqual(payload["state"], "in_game")
+            self.assertEqual(payload["stage"], "Smashville")
+
+    def test_two_stage_select_polls_leave_the_match(self):
+        payload = self.routines.payload
+        for _ in range(2):
+            self.routines.detect_stage_select_screen(
+                payload, self._stage_select_frame(), 1.0, 1.0)
+        self.assertEqual(payload["state"], "stage_select")
+
+    def test_stage_select_is_immediate_outside_a_match(self):
+        payload = self.routines.payload
+        for state in (None, "character_select", "game_end"):
+            with self.subTest(state=state):
+                payload["state"] = state
+                self.routines.detect_stage_select_screen(
+                    payload, self._stage_select_frame(), 1.0, 1.0)
+                self.assertEqual(payload["state"], "stage_select")
+
 
 if __name__ == "__main__":
     unittest.main()
