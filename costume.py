@@ -68,9 +68,8 @@ def detect_costume(img, player_index: int, character: str, scale_x: float, scale
     cap = meta["cap"]
     grid = _panel_grid(img, player_index, scale_x, scale_y, meta)
     gh, gw = grid.shape[:2]
-    search = entry.get("search", meta["search"])   # tighter for fighters with a measured position
-    sx = search[0] // meta["cell"]
-    sy = search[1] // meta["cell"]
+    sx = meta["search"][0] // meta["cell"]
+    sy = meta["search"][1] // meta["cell"]
 
     probes = np.array(entry["probes"])                     # (P, 2) as x, y
     colors = np.array(entry["colors"], dtype=np.float32)   # (8, P, 3)

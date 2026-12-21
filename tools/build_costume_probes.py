@@ -24,11 +24,11 @@ from scipy.ndimage import maximum_filter, minimum_filter
 # --- Placement model (1080p, coordinates local to one player's 960px panel) ---
 # Renders are drawn at native size * rescaling_factor, with their eyesight point
 # near EYE_ANCHOR plus a fixed per-fighter offset. VS_OFFSETS holds the offsets
-# measured on real VS screens (same in every frame of a fighter); those fighters
-# get a tight search. Unmeasured fighters use the wide search instead.
+# measured on real VS screens (same in every frame and costume of a fighter);
+# unmeasured fighters use (0, 0). Every fighter gets the same search window
+# around its position, which also absorbs offsets that haven't been measured.
 EYE_ANCHOR = (457, 419)
-SEARCH_X, SEARCH_Y = 40, 16           # unmeasured fighters
-TIGHT_SEARCH = 16                     # measured fighters, both axes
+SEARCH_X, SEARCH_Y = 40, 16
 VS_OFFSETS = {
     'captain': (8, -4), 'dolly': (2, 38), 'donkey': (62, -16), 'edge': (-82, 1),
     'falco': (40, 40), 'gaogaen': (17, 1), 'gekkouga': (-22, 36), 'ike': (38, 11),
@@ -164,17 +164,13 @@ def main(asset_dir, out_path='costume_probes.py'):
         if not all(os.path.exists(f) for f in files):
             print(f'{code:14s} skipped (fewer than 8 renders)')
             continue
-        if code in VS_OFFSETS:
-            offset, search = VS_OFFSETS[code], (TIGHT_SEARCH, TIGHT_SEARCH)
-        else:
-            offset, search = (0, 0), (SEARCH_X, SEARCH_Y)
         res = build_character(files, cfg['eyesights'][code],
-                              cfg['rescaling_factor'].get(code, {'0': 1.0}), allowed, offset, search)
+                              cfg['rescaling_factor'].get(code, {'0': 1.0}), allowed,
+                              VS_OFFSETS.get(code, (0, 0)), (SEARCH_X, SEARCH_Y))
         if res is None:
             print(f'{code:14s} no usable probe area')
             continue
         res['names'] = code_to_names.get(code, [code])
-        res['search'] = list(search)
         chars[code] = res
         print(f"{code:14s} probes={len(res['probes'])} margin={res['margin']:3d} weak={res['weak_pairs']}")
 
