@@ -8,8 +8,8 @@ import core.core as core
 from core.matching import findBestMatch
 from core.ocr_parse import apply_stock_pair, parse_stock_ocr_result
 client_name = "smartcv-ssbu"
-config = configparser.ConfigParser()
-config.read('config.ini')
+config = configparser.ConfigParser(interpolation=None)
+config.read('config.ini', encoding='utf-8')
 # Get the feed path from the config file
 base_width = 1920
 base_height = 1080
