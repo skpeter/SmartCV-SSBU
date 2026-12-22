@@ -20,6 +20,7 @@ pending_stock_ocr = None
 stock_event_armed = True
 versus_ocr_attempts = 0
 VERSUS_OCR_MAX_TRIES = 5
+NAME_WHITE_RANGE = (120, 200)
 costume_attempts = 0
 COSTUME_MAX_TRIES = 10
 costume_pending = set()
@@ -159,15 +160,26 @@ def _enter_in_game(payload: dict):
     in_game_since = _now()
 
 
+def _name_text_only(img, x: int, y: int, w: int, h: int):
+    crop = np.asarray(img.crop((x, y, x + w, y + h)).convert("RGB"))
+    level = crop.min(axis=2).astype(np.float32)
+    low, high = NAME_WHITE_RANGE
+    level = np.clip((level - low) * 255 / (high - low), 0, 255).astype(np.uint8)
+    return Image.fromarray(level).convert("RGB")
+
+
+def _read_character_name(img, x: int, scale_x: float, scale_y: float):
+    name = _name_text_only(img, int(x * scale_x), int(10 * scale_y), int(870 * scale_x), int(120 * scale_y))
+    return core.read_text(name, colored=True)
+
+
 def read_characters_and_names(payload: dict, img, scale_x: float, scale_y: float):
-    c1 = core.read_text(img, (int(
-        110 * scale_x), int(10 * scale_y), int(870 * scale_x), int(120 * scale_y)), colored=True)
+    c1 = _read_character_name(img, 110, scale_x, scale_y)
     if c1:
         c1, score = findBestMatch(' '.join(c1), ssbu.characters)
         if score and score < 0.75:
             c1 = do_mii_recognition(img, 1, scale_x, scale_y)
-    c2 = core.read_text(img, (int(
-        1070 * scale_x), int(10 * scale_y), int(870 * scale_x), int(120 * scale_y)), colored=True)
+    c2 = _read_character_name(img, 1070, scale_x, scale_y)
     if c2:
         c2, score = findBestMatch(' '.join(c2), ssbu.characters)
         if score and score < 0.75:

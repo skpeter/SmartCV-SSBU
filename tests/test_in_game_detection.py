@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 from PIL import Image
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -184,6 +185,28 @@ class InGameDetectionTests(unittest.TestCase):
                 self.routines.detect_stage_select_screen(
                     payload, self._stage_select_frame(), 1.0, 1.0)
                 self.assertEqual(payload["state"], "stage_select")
+
+    def _name_area(self, filename, player_index):
+        img = Image.open(FIXTURES / filename)
+        x = (110, 1070)[player_index]
+        return np.asarray(self.routines._name_text_only(img, x, 10, 870, 120)).max(axis=2)
+
+    def test_series_logo_is_removed(self):
+        for filename, player_index, logo_x in (
+                ("name_yoshi_ken.webp", 1, 690),
+                ("name_banjo_isabelle.webp", 0, 710),
+                ("name_banjo_isabelle.webp", 1, 640),
+                ("name_ganondorf_piranha.webp", 0, 710),
+                ("name_ganondorf_piranha.webp", 1, 630)):
+            with self.subTest(filename=filename, player=player_index + 1):
+                self.assertLess((self._name_area(filename, player_index)[:, logo_x:] > 128).mean(), 0.01)
+
+    def test_name_is_kept_where_it_covers_the_logo(self):
+        for filename, columns in (
+                ("name_banjo_isabelle.webp", (665, 700)),
+                ("name_ganondorf_piranha.webp", (640, 700))):
+            with self.subTest(filename=filename):
+                self.assertGreater((self._name_area(filename, 0)[:, slice(*columns)] > 200).mean(), 0.15)
 
 
 if __name__ == "__main__":
