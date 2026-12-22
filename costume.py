@@ -1,7 +1,5 @@
-from itertools import combinations
-
-import cv2
 import numpy as np
+from PIL import Image
 
 from costume_probes import PROBES
 
@@ -11,7 +9,6 @@ HAZE = np.array((0.06, 0.035, 0.045), dtype=np.float32)
 FOG = np.array((0.085, 0.055, 0.04), dtype=np.float32)
 FOG_ROWS = (640, 832)
 LOW_FOG = 0.5
-MIN_UPPER_PROBES = 6
 LOW_FOG_ROWS = (840, 1072)
 LOW_FOG_LEVELS = (1.0, 0.5, 0.0)
 KOOPALING_ROY = "Roy*"
@@ -79,20 +76,9 @@ def _panel_grid(img, player_index, scale_x, scale_y, meta):
     panel_w = ref_w // 2
     x0 = int(meta["panel_x"][player_index] * scale_x)
     x1 = int((meta["panel_x"][player_index] + panel_w) * scale_x)
-    crop = np.asarray(img.convert("RGB").crop((x0, 0, x1, int(ref_h * scale_y))), dtype=np.uint8)
-    grid = cv2.resize(crop, (panel_w // cell, ref_h // cell), interpolation=cv2.INTER_AREA)
-    return grid.astype(np.float32)
-
-
-def _without_low_probes(entry, meta):
-    keep = [i for i, (_, y) in enumerate(entry["probes"]) if y * meta["cell"] < LOW_FOG_ROWS[0]]
-    if len(keep) == len(entry["probes"]) or len(keep) < MIN_UPPER_PROBES:
-        return None
-    return {
-        "probes": [entry["probes"][i] for i in keep],
-        "colors": [[row[i] for i in keep] for row in entry["colors"]],
-        "weak_pairs": list(combinations(range(len(entry["colors"])), 2)),
-    }
+    small = img.resize((panel_w // cell, ref_h // cell), Image.Resampling.BOX,
+                       box=(x0, 0, x1, int(ref_h * scale_y)))
+    return np.asarray(small.convert("RGB"), dtype=np.float32)
 
 
 def _score(grid, entry):
@@ -128,17 +114,6 @@ def resolve_character(img, player_index: int, character: str, scale_x: float, sc
     return character
 
 
-def _read(grid, entry, allowed):
-    best, errors, colors = _score(grid, entry)
-    best[[i for i in range(len(best)) if i not in allowed]] = np.inf
-    order = np.argsort(best)
-    index, margin = int(order[0]), float(best[order[1]] - best[order[0]])
-    if (errors[index] > MAX_PROBE_ERROR
-            or _weak_pair_unclear(entry, colors, best, index, PROBES["meta"])):
-        margin = min(margin, MIN_MARGIN - 1)
-    return index, margin, errors[index]
-
-
 def detect_costume(img, player_index: int, character: str, scale_x: float, scale_y: float):
     if not is_supported(character):
         return None, 0
@@ -149,8 +124,11 @@ def detect_costume(img, player_index: int, character: str, scale_x: float, scale
         return allowed[0], float("inf")
 
     grid = _panel_grid(img, player_index, scale_x, scale_y, PROBES["meta"])
-    index, margin, error = _read(grid, entry, allowed)
-    upper = _without_low_probes(entry, PROBES["meta"])
-    if error > MAX_PROBE_ERROR and upper:
-        index, margin, _ = _read(grid, upper, allowed)
+    best, errors, colors = _score(grid, entry)
+    best[[i for i in range(len(best)) if i not in allowed]] = np.inf
+    order = np.argsort(best)
+    index, margin = int(order[0]), float(best[order[1]] - best[order[0]])
+    if (errors[index] > MAX_PROBE_ERROR
+            or _weak_pair_unclear(entry, colors, best, index, PROBES["meta"])):
+        margin = min(margin, MIN_MARGIN - 1)
     return index, margin

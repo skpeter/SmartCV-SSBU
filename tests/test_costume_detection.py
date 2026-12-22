@@ -47,7 +47,6 @@ class CostumeDetectionTest(unittest.TestCase):
 
     def test_real_versus_screens(self):
         for fixture, player_index, character, expected in (
-                ("vs_sora_pichu.webp", 0, "Sora", 7),
                 ("vs_sora_pichu.webp", 1, "Pichu", 4),
                 ("vs_cloud_jigglypuff.webp", 0, "Cloud", 1),
                 ("vs_alex_alph.webp", 0, "Alex", 1),
@@ -70,6 +69,7 @@ class CostumeDetectionTest(unittest.TestCase):
 
     def test_close_costumes_are_the_best_guess(self):
         self.assertEqual(_detect("vs_cloud_jigglypuff.webp", 1, "Jigglypuff")[0], 7)
+        self.assertEqual(_detect("vs_sora_pichu.webp", 0, "Sora")[0], 7)
         self.assertEqual(_detect("vs_lucina_mewtwo.webp", 1, "Mewtwo")[0], 2)
 
     def test_koopaling_roy_is_told_apart_from_the_fighter(self):
