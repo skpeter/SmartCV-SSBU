@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 from PIL import Image
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -138,6 +139,22 @@ class InGameDetectionTests(unittest.TestCase):
             self.assertIsNone(self.routines.pending_stock_ocr)
             self.assertFalse(self.routines.stock_event_armed)
 
+    def test_costume_retries_stop_when_the_versus_screen_leaves(self):
+        routines = self.routines
+        for player in routines.payload["players"]:
+            player["character"] = "Mario"
+        self.addCleanup(lambda: [p.update(character=None) for p in routines.payload["players"]])
+        routines.costume_pending.clear()
+        routines.costume_pending.update({0, 1})
+        blank = Image.new("RGB", (1920, 1080))
+        with patch.object(routines, "costume_attempts", 0), \
+                patch.object(routines, "read_costumes") as read, \
+                patch.object(routines, "versus_screen_visible", side_effect=[True, False, True]):
+            for calls in (1, 1, 1):
+                routines.detect_versus_screen(routines.payload, blank, 1.0, 1.0)
+                self.assertEqual(read.call_count, calls)
+        self.assertFalse(routines.costume_pending)
+
     def _stage_select_frame(self):
         img = Image.new("RGB", (1920, 1080))
         img.paste((85, 98, 107), (590, 692, 602, 704))
@@ -168,6 +185,28 @@ class InGameDetectionTests(unittest.TestCase):
                 self.routines.detect_stage_select_screen(
                     payload, self._stage_select_frame(), 1.0, 1.0)
                 self.assertEqual(payload["state"], "stage_select")
+
+    def _name_area(self, filename, player_index):
+        img = Image.open(FIXTURES / filename)
+        x = (110, 1070)[player_index]
+        return np.asarray(self.routines._name_text_only(img, x, 10, 870, 120)).max(axis=2)
+
+    def test_series_logo_is_removed(self):
+        for filename, player_index, logo_x in (
+                ("name_yoshi_ken.webp", 1, 690),
+                ("name_banjo_isabelle.webp", 0, 710),
+                ("name_banjo_isabelle.webp", 1, 640),
+                ("name_ganondorf_piranha.webp", 0, 710),
+                ("name_ganondorf_piranha.webp", 1, 630)):
+            with self.subTest(filename=filename, player=player_index + 1):
+                self.assertLess((self._name_area(filename, player_index)[:, logo_x:] > 128).mean(), 0.01)
+
+    def test_name_is_kept_where_it_covers_the_logo(self):
+        for filename, columns in (
+                ("name_banjo_isabelle.webp", (665, 700)),
+                ("name_ganondorf_piranha.webp", (640, 700))):
+            with self.subTest(filename=filename):
+                self.assertGreater((self._name_area(filename, 0)[:, slice(*columns)] > 200).mean(), 0.15)
 
 
 if __name__ == "__main__":
