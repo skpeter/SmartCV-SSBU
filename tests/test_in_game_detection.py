@@ -138,6 +138,22 @@ class InGameDetectionTests(unittest.TestCase):
             self.assertIsNone(self.routines.pending_stock_ocr)
             self.assertFalse(self.routines.stock_event_armed)
 
+    def test_costume_retries_stop_when_the_versus_screen_leaves(self):
+        routines = self.routines
+        for player in routines.payload["players"]:
+            player["character"] = "Mario"
+        self.addCleanup(lambda: [p.update(character=None) for p in routines.payload["players"]])
+        routines.costume_pending.clear()
+        routines.costume_pending.update({0, 1})
+        blank = Image.new("RGB", (1920, 1080))
+        with patch.object(routines, "costume_attempts", 0), \
+                patch.object(routines, "read_costumes") as read, \
+                patch.object(routines, "versus_screen_visible", side_effect=[True, False, True]):
+            for calls in (1, 1, 1):
+                routines.detect_versus_screen(routines.payload, blank, 1.0, 1.0)
+                self.assertEqual(read.call_count, calls)
+        self.assertFalse(routines.costume_pending)
+
     def _stage_select_frame(self):
         img = Image.new("RGB", (1920, 1080))
         img.paste((85, 98, 107), (590, 692, 602, 704))

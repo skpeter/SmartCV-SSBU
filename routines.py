@@ -197,6 +197,8 @@ def read_costumes(payload: dict, img, scale_x: float, scale_y: float):
     costume_attempts += 1
     for i in sorted(costume_pending):
         player = payload['players'][i]
+        player['character'] = costume.resolve_character(
+            img, i, player['character'], scale_x, scale_y)
         if not costume.is_supported(player['character']):
             player['costume'] = 0
             costume_pending.discard(i)
@@ -208,7 +210,7 @@ def read_costumes(payload: dict, img, scale_x: float, scale_y: float):
             costume_pending.discard(i)
             core.print_with_time(f"Player {i + 1} costume: {index + 1}")
         else:
-            player['costume'] = 0
+            player['costume'] = costume.default_costume(player['character'])
             core.print_with_time(
                 f"Player {i + 1} costume unsure (best {index}, margin {margin:.0f})", debug_only=True)
 
@@ -240,10 +242,12 @@ def versus_screen_visible(img, scale_x: float, scale_y: float):
 def detect_versus_screen(payload: dict, img, scale_x: float, scale_y: float):
     global versus_ocr_attempts
     if payload['players'][0]['character'] and payload['players'][1]['character']:
-        if (costume_attempts < COSTUME_MAX_TRIES
-                and costume_pending
-                and versus_screen_visible(img, scale_x, scale_y)):
-            read_costumes(payload, img, scale_x, scale_y)
+        if costume_pending:
+            if (costume_attempts < COSTUME_MAX_TRIES
+                    and versus_screen_visible(img, scale_x, scale_y)):
+                read_costumes(payload, img, scale_x, scale_y)
+            else:
+                costume_pending.clear()
         return
 
     versus_visible = versus_screen_visible(img, scale_x, scale_y)

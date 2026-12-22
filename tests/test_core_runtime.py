@@ -163,6 +163,19 @@ class CaptureTests(unittest.TestCase):
         self.assertIsNone(payload["state"])
         self.assertEqual(self.core.print_with_time.call_count, 1)
 
+    def test_changed_failure_reason_is_logged_once_each(self):
+        missing = OBSSDKRequestError("GetSourceScreenshot", 600, "no source")
+        client = self._client(missing, missing, self.good, missing)
+        self._connect(OSError("wrong password"), OSError("wrong password"), client)
+        for _ in range(6):
+            self.core.capture_screen({"state": None})
+        lines = [call.args[0] for call in self.core.print_with_time.call_args_list]
+        self.assertEqual(len(lines), 4, lines)
+        self.assertIn("wrong password", lines[0])
+        self.assertIn("no source", lines[1])
+        self.assertIn("working again", lines[2])
+        self.assertIn("no source", lines[3])
+
     def test_request_error_keeps_connection(self):
         client = self._client(OBSSDKRequestError("GetSourceScreenshot", 600, "missing"), self.good)
         connect = self._connect(client)
