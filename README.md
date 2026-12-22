@@ -21,7 +21,11 @@ It's a project that uses pixel detection to recognize certain situations in the 
 - First run downloads PaddlePaddle into AppData (CPU, or GPU cu126 when an NVIDIA GPU is detected). Optional: install a matching wheel yourself from the [Paddle install docs](https://www.paddlepaddle.org.cn/install/quick) before launch.
 
 ## Step 2: Setup
-SmartCV reads game data directly from the OBS video source you put it on through OBS Websockets. **Make sure you have OBS Websocket enabled and configured before continuing**. Open your `config.ini` file, find a setting called `source_title`, insert the name of your OBS source, and that's it! Make sure the other OBS settings are correct so SmartCV can connect with OBS. `width` and `height` are the resolution of the image OBS sends. If you want to save up on some CPU usage, you can lower this resolution (as long as it's 16:9 aspect ration), however some things may not behave like normal if you do.
+The first time you run SmartCV, it asks whether to capture the game from OBS or from a game window, and then for the name of your OBS source or game window. Your answers are saved to `config.ini`.
+
+If you're using OBS, **make sure OBS Websocket is enabled** (in OBS, under Tools > WebSocket Server Settings). If it has a password, or doesn't use the default port, set `password` and `port` under `[obs]` in `config.ini`.
+
+Optional: `width` and `height` in `config.ini` are the resolution of the image OBS sends. You can lower them to save some CPU usage (keep a 16:9 aspect ratio), but some things may not behave like normal if you do.
 
 ### Step 3: Usage
 - To run the app, open `smartcv.exe` (release zip) or a launch script (source): `smartcv.bat` (Windows), `smartcv.sh` (Linux), `smartcv.command` (macOS). Git clone: same files live under `core/`.

@@ -22,7 +22,7 @@ REQUIRED_CONFIG = [
     {
         "section": "settings",
         "key": "executable_title",
-        "ask": "confirm_default",
+        "ask": "if_empty",
         "prompt": "Game window title",
         "when": {"section": "settings", "key": "capture_mode", "equals": "game"},
     },
